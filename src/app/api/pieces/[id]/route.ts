@@ -161,7 +161,9 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
   // Refuse if anything references it.
   const counts = await Promise.all(
     BLOCKERS.map(({ table, column }) =>
-      admin.from(table).select("id", { count: "exact", head: true }).eq(column, params.id)
+      // Select the referencing column itself: stock_count_entries has no `id`
+      // (its key is count_id + piece_id), so selecting "id" 400s there.
+      admin.from(table).select(column, { count: "exact", head: true }).eq(column, params.id)
     )
   );
 
@@ -171,7 +173,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: { id: stri
     // A query that failed is not proof of zero — refuse rather than delete blind.
     if (error) {
       return NextResponse.json(
-        { error: `Could not verify ${BLOCKERS[i].table} before deleting: ${error.message}` },
+        // HEAD responses carry no body, so error.message can be empty — fall back to the code.
+        { error: `Could not verify ${BLOCKERS[i].table} before deleting: ${error.message || error.code || "query failed"}` },
         { status: 500 }
       );
     }
