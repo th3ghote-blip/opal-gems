@@ -6,6 +6,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { money, moneyExact } from "@/lib/format";
 import { CostRevealButton } from "./cost-button";
 import { SaleSection } from "./sale-section";
+import { DeletePieceButton } from "./delete-button";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +77,14 @@ export default async function PieceDetail({ params }: { params: { id: string } }
               >
                 Edit
               </Link>
+            )}
+            {isOwner && (
+              <DeletePieceButton
+                pieceId={piece.id}
+                sku={piece.sku}
+                shopName={shop?.name ?? null}
+                salePrice={moneyExact(piece.sale_price)}
+              />
             )}
           </div>
         </div>

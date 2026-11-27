@@ -525,3 +525,44 @@
 - [ ] Decide on native clip audio: Kling `sound:"on"` costs 10 credits vs 7.5
       and yields ambient foley, not music (tested: mean -33.8 dB, max -11.3 dB).
       Currently OFF in the task.
+
+## Piece delete (2026-11-27)
+- [x] **Owner-only hard delete built.** `DELETE /api/pieces/[id]`
+      (`src/app/api/pieces/[id]/route.ts`) + `delete-button.tsx` on the piece
+      detail page, shown only when `role === "owner"`. Confirm dialog requires
+      the SKU typed out; shows SKU, shop and price first.
+      Proof: `npm run build` clean, `/pieces/[id]` 3.12 kB / 104 kB First Load.
+- [x] **Refuses anything with history.** Pre-checks `sales`, `movements`,
+      `discount_requests`, `wishlist.fulfilled_with_piece_id` and
+      `stock_count_entries` and returns 409 naming what holds it, pointing at
+      "Written off" instead. (`sales`/`movements`/`discount_requests` are
+      `on delete restrict` and the last two are `no action`, so the DB blocks it
+      anyway — the pre-check is so the user gets a sentence, not an FK error.)
+      A blocker query that ERRORS also refuses: no count is not proof of zero.
+- [x] **Full row snapshotted to `activity_log`** as `piece_deleted`
+      (`details.deleted_row` + `photo_paths`), so a wrong delete is rebuildable.
+- [x] **Storage files removed by hand** — `piece_photos` rows cascade, the
+      objects in the `piece-photos` bucket do not.
+- [ ] **Not yet exercised against the live DB.** Build passes; no row has been
+      deleted through the UI. Unverified until one is.
+- [ ] **No bulk delete.** A bad 60-row import is still 60 clicks. `pieces` has
+      `created_at` + `created_by`, so "everything <user> added at <time>" is one
+      query — worth a batch endpoint if an import ever goes wrong at scale.
+
+## Duplicate SKU 320660 — needs Andrew's call (2026-11-27)
+Three live rows, all `in_stock`, none with sales/movements/reservations:
+| id | shop | price | description | created |
+|---|---|---|---|---|
+| `fec4cead` | Opal Grande | $2,220 | PEAR PENDANT NECKLACE | 27 May, Andrew (dev), 1 photo |
+| `6b870509` | Olde Naples Hotel | $2,220 | PEAR PENDANT NECKLACE | 27 May, Andrew (dev), 1 photo |
+| `dde3c137` | Olde Naples Hotel | $1,775 | Caged Pear Pendant, Yellow Gold 14k | 18 Nov, Alexandra, 0 photos |
+
+- [ ] **Decide which Olde Naples row to keep.** `6b870509` and `dde3c137` are the
+      same SKU at the SAME shop — that is the duplicate. `fec4cead` is a
+      different boutique and is legitimate. They disagree on price ($2,220 vs
+      $1,775) and the newer row has better attributes but no photo, so this is
+      a pricing question, not a tidying one. NOT actioned.
+- [ ] **`sku` is not unique in the live DB** despite `sku text not null unique`
+      in `20260519120000_init.sql:83`. A later migration dropped it. Sensible
+      (same model stocked at two shops) but it means nothing stops a genuine
+      double-entry at one shop — which is how this happened.

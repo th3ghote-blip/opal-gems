@@ -108,3 +108,111 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
 
   return NextResponse.json({ id: params.id });
 }
+
+// ---------------------------------------------------------------------------
+// DELETE — permanently remove a piece. Owner only.
+//
+// Intended for data-entry mistakes (duplicate rows, bad imports) — NOT for
+// pieces that have left the building. A piece with any trading history is
+// refused; write it off instead (status = "written_off"), which keeps the
+// record and the audit trail intact.
+//
+// The DB enforces this too (sales / movements / discount_requests are
+// `on delete restrict`, wishlist.fulfilled_with_piece_id and
+// stock_count_entries are `no action`), but we check first so the user gets a
+// sentence instead of a Postgres foreign-key error.
+//
+// piece_tags, piece_photos and reservations cascade. Cascade drops the photo
+// ROWS but not the stored FILES, so we remove those from the bucket by hand.
+// ---------------------------------------------------------------------------
+
+/** Tables that block deletion, in the order they are reported to the user. */
+const BLOCKERS = [
+  { table: "sales",              column: "piece_id",                noun: "sale" },
+  { table: "movements",          column: "piece_id",                noun: "transfer" },
+  { table: "discount_requests",  column: "piece_id",                noun: "discount request" },
+  { table: "wishlist",           column: "fulfilled_with_piece_id", noun: "fulfilled wishlist entry" },
+  { table: "stock_count_entries",column: "piece_id",                noun: "stock-count entry" },
+] as const;
+
+function plural(n: number, noun: string) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+export async function DELETE(_req: NextRequest, { params }: { params: { id: string } }) {
+  const profile = await getCurrentProfile();
+  if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (profile.role !== "owner") {
+    return NextResponse.json({ error: "Only the owner can delete a piece." }, { status: 403 });
+  }
+
+  const admin = createAdminClient();
+
+  // Snapshot the row before it goes, so the activity log is enough to rebuild it.
+  const { data: piece, error: readErr } = await admin
+    .from("pieces")
+    .select("*")
+    .eq("id", params.id)
+    .single();
+  if (readErr || !piece) {
+    return NextResponse.json({ error: "Piece not found" }, { status: 404 });
+  }
+
+  // Refuse if anything references it.
+  const counts = await Promise.all(
+    BLOCKERS.map(({ table, column }) =>
+      admin.from(table).select("id", { count: "exact", head: true }).eq(column, params.id)
+    )
+  );
+
+  const held: string[] = [];
+  for (let i = 0; i < BLOCKERS.length; i++) {
+    const { error, count } = counts[i];
+    // A query that failed is not proof of zero — refuse rather than delete blind.
+    if (error) {
+      return NextResponse.json(
+        { error: `Could not verify ${BLOCKERS[i].table} before deleting: ${error.message}` },
+        { status: 500 }
+      );
+    }
+    if ((count ?? 0) > 0) held.push(plural(count ?? 0, BLOCKERS[i].noun));
+  }
+
+  if (held.length) {
+    return NextResponse.json(
+      {
+        error:
+          `${piece.sku} has ${held.join(", ")} against it and cannot be deleted. ` +
+          `Set its status to "Written off" instead — that keeps the history.`,
+        blocked_by: held,
+      },
+      { status: 409 }
+    );
+  }
+
+  // Remove the stored photo files (the rows cascade, the objects do not).
+  const { data: photos } = await admin
+    .from("piece_photos")
+    .select("storage_path")
+    .eq("piece_id", params.id);
+  const paths = (photos ?? []).map((p) => p.storage_path).filter(Boolean);
+  if (paths.length) {
+    const { error: rmErr } = await admin.storage.from("piece-photos").remove(paths);
+    // An orphaned file is untidy, not dangerous — log it and carry on.
+    if (rmErr) console.error("[piece delete] storage cleanup failed", params.id, rmErr.message);
+  }
+
+  const { error: delErr } = await admin.from("pieces").delete().eq("id", params.id);
+  if (delErr) return NextResponse.json({ error: delErr.message }, { status: 500 });
+
+  logActivity({
+    profile_id: profile.id,
+    action: "piece_deleted",
+    entity_type: "piece",
+    entity_id: params.id,
+    shop_id: piece.current_shop_id ?? null,
+    details: { sku: piece.sku, type: piece.type, deleted_row: piece, photo_paths: paths },
+  });
+
+  return NextResponse.json({ deleted: params.id, sku: piece.sku });
+}
