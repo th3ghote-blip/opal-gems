@@ -545,6 +545,11 @@
       objects in the `piece-photos` bucket do not.
 - [ ] **Not yet exercised against the live DB.** Build passes; no row has been
       deleted through the UI. Unverified until one is.
+- [x] **First live attempt (27 Nov) refused every delete**: pre-check selected `id`
+      from `stock_count_entries`, which has no `id` (key is count_id+piece_id) -> 400,
+      blank message. Safe failure, nothing deleted. Fixed in c3392cc; all 5 checks
+      return 200 / count 0 for `dde3c137`. Deploy dpl_44DnnVST9NrbqMoEWxhPrhmZybUZ
+      was BUILDING at report time: deployed, unverified.
 - [ ] **No bulk delete.** A bad 60-row import is still 60 clicks. `pieces` has
       `created_at` + `created_by`, so "everything <user> added at <time>" is one
       query — worth a batch endpoint if an import ever goes wrong at scale.
@@ -557,7 +562,7 @@ Three live rows, all `in_stock`, none with sales/movements/reservations:
 | `6b870509` | Olde Naples Hotel | $2,220 | PEAR PENDANT NECKLACE | 27 May, Andrew (dev), 1 photo |
 | `dde3c137` | Olde Naples Hotel | $1,775 | Caged Pear Pendant, Yellow Gold 14k | 18 Nov, Alexandra, 0 photos |
 
-- [ ] **Decide which Olde Naples row to keep.** `6b870509` and `dde3c137` are the
+- [ ] **Decide which Olde Naples row to keep.** (27 Nov: Andrew is deleting `dde3c137`, the $1,775 one.) `6b870509` and `dde3c137` are the
       same SKU at the SAME shop — that is the duplicate. `fec4cead` is a
       different boutique and is legitimate. They disagree on price ($2,220 vs
       $1,775) and the newer row has better attributes but no photo, so this is
