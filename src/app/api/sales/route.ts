@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { signApprovalToken } from "@/lib/approval-tokens";
 import { notifyOwner } from "@/lib/notifications";
 import { logActivity } from "@/lib/activity";
+import { isMissingColumn } from "@/lib/sale-edit";
 
 const body = z.object({
   piece_id: z.string().uuid(),
@@ -62,20 +63,24 @@ export async function POST(req: NextRequest) {
 
   // Above-threshold discount: queue an approval request, don't complete the sale yet.
   if (data.discount_pct > threshold && profile.role !== "owner") {
-    const { data: dr, error: drErr } = await admin
+    const drRow = {
+      piece_id: data.piece_id,
+      customer_id: data.customer_id ?? null,
+      staff_id: data.staff_id,
+      shop_id: (profile.role === "owner" && data.shop_id) ? data.shop_id : piece.current_shop_id,
+      requested_pct: data.discount_pct,
+      reason: data.reason ?? null,
+    };
+    let { data: dr, error: drErr } = await admin
       .from("discount_requests")
-      .insert({
-        piece_id: data.piece_id,
-        customer_id: data.customer_id ?? null,
-        staff_id: data.staff_id,
-        shop_id: (profile.role === "owner" && data.shop_id) ? data.shop_id : piece.current_shop_id,
-        requested_pct: data.discount_pct,
-        reason: data.reason ?? null,
-      })
+      .insert({ ...drRow, requested_by: profile.id })
       .select("id")
       .single();
-    if (drErr) return NextResponse.json({ error: drErr.message }, { status: 500 });
-
+    // requested_by arrives with the sale-edit-window migration; work without it until then.
+    if (isMissingColumn(drErr)) {
+      ({ data: dr, error: drErr } = await admin.from("discount_requests").insert(drRow).select("id").single());
+    }
+    if (!dr) return NextResponse.json({ error: drErr?.message ?? "Could not create discount request" }, { status: 500 });
     const token = signApprovalToken("discount", dr.id);
     await admin.from("discount_requests").update({ approval_token: token }).eq("id", dr.id);
 
@@ -127,12 +132,21 @@ export async function POST(req: NextRequest) {
   };
 
   // Insert one sale record per unit sold
-  const { data: insertedSales, error: saleErr } = await admin
+  // recorded_by drives the 24 h edit window. Retry without it if the
+  // sale-edit-window migration hasn't been run yet, so selling never breaks.
+  let { data: insertedSales, error: saleErr } = await admin
     .from("sales")
-    .insert(Array.from({ length: qtySold }, () => ({ ...saleRow })))
+    .insert(Array.from({ length: qtySold }, () => ({ ...saleRow, recorded_by: profile.id })))
     .select("id");
+  if (isMissingColumn(saleErr)) {
+    ({ data: insertedSales, error: saleErr } = await admin
+      .from("sales")
+      .insert(Array.from({ length: qtySold }, () => ({ ...saleRow })))
+      .select("id"));
+  }
   if (saleErr) return NextResponse.json({ error: saleErr.message }, { status: 500 });
   const sale = insertedSales?.[0];
+  if (!sale) return NextResponse.json({ error: "Sale insert returned no row" }, { status: 500 });
 
   // Decrement quantity. Flip to 'sold' only when stock hits 0.
   const newQty = Math.max(0, (piece.quantity ?? 1) - qtySold);

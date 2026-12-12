@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 type TemplateKey =
   | "sale_alert"
+  | "sale_edited"
   | "movement_request"
   | "discount_request"
   | "wishlist_added"
@@ -17,6 +18,12 @@ interface Templates {
     shop: string;
     netPrice: string;
     customer?: string;
+  };
+  sale_edited: {
+    editor: string;
+    piece: string;
+    sku: string;
+    changes: string[]; // e.g. "Seller: Ana → Ben"
   };
   movement_request: {
     staff: string;
@@ -56,6 +63,10 @@ function subject<K extends TemplateKey>(key: K, p: Templates[K]): string {
       const x = p as Templates["sale_alert"];
       return `💎 Sale — ${x.piece} (${x.sku}) for $${x.netPrice}`;
     }
+    case "sale_edited": {
+      const x = p as Templates["sale_edited"];
+      return `✏️ Sale edited — ${x.piece} (${x.sku}) by ${x.editor}`;
+    }
     case "movement_request": {
       const x = p as Templates["movement_request"];
       return `📦 ${x.movementType.toUpperCase()} request — ${x.piece} (${x.sku})`;
@@ -86,6 +97,10 @@ function plainBody<K extends TemplateKey>(key: K, p: Templates[K]): string {
         `at ${x.shop} for $${x.netPrice}`,
         x.customer ? `Customer: ${x.customer}` : null,
       ].filter(Boolean).join("\n");
+    }
+    case "sale_edited": {
+      const x = p as Templates["sale_edited"];
+      return [`✏️ Opal Gems — SALE EDITED`, `${x.editor} edited ${x.piece} (${x.sku})`, ...x.changes].join("\n");
     }
     case "movement_request": {
       const x = p as Templates["movement_request"];
@@ -145,6 +160,15 @@ function htmlBody<K extends TemplateKey>(key: K, p: Templates[K]): string {
       return wrap(`
         <h2 style="margin:0 0 8px;font-size:18px">💎 Sale recorded</h2>
         <p style="margin:0"><strong>${x.staff}</strong> sold <strong>${x.piece}</strong> (${x.sku}) at <strong>${x.shop}</strong> for <strong>$${x.netPrice}</strong>.${x.customer ? ` Customer: ${x.customer}.` : ""}</p>
+      `);
+    }
+    case "sale_edited": {
+      const x = p as Templates["sale_edited"];
+      const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return wrap(`
+        <h2 style="margin:0 0 8px;font-size:18px">✏️ Sale edited</h2>
+        <p style="margin:0 0 6px"><strong>${esc(x.editor)}</strong> edited the sale of <strong>${esc(x.piece)}</strong> (${esc(x.sku)}):</p>
+        <ul style="margin:0;padding-left:18px">${x.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
       `);
     }
     case "movement_request": {

@@ -25,20 +25,21 @@ export default async function PieceDetail({ params }: { params: { id: string } }
   const isOwner = profile.role === "owner";
 
   // Photos, tags, sales, staff, shops in parallel
-  const [photosRes, tagsRes, salesRes, staffRes, shopsRes] = await Promise.all([
+  const [photosRes, tagsRes, salesRes, staffRes, shopsRes, payRes] = await Promise.all([
     supabase.from("piece_photos").select("storage_path").eq("piece_id", piece.id).order("sort_order"),
     supabase.from("piece_tags").select("tag").eq("piece_id", piece.id),
     supabase
       .from("sales")
-      .select("id, sale_date, net_price, gross_price, discount_pct, staff_commission_amount, payment_method, notes, staff_id, shop_id, profiles!staff_id(full_name)")
+      // "*" picks up recorded_by/created_at (edit window) without failing before the migration.
+      .select("*, profiles!staff_id(full_name), customers!customer_id(full_name)")
       .eq("piece_id", piece.id)
       .order("sale_date", { ascending: false }),
-    isOwner
-      ? supabase.from("profiles").select("id, full_name").eq("active", true).order("full_name")
-      : Promise.resolve({ data: [] }),
+    // Everyone gets the staff list: the person who recorded a sale may change its seller for 24 h.
+    supabase.from("profiles").select("id, full_name").eq("active", true).order("full_name"),
     isOwner
       ? supabase.from("shops").select("id, name").eq("active", true).order("name")
       : Promise.resolve({ data: [] }),
+    supabase.from("enum_values").select("value").eq("enum_name", "payment_method").eq("active", true).order("sort_order"),
   ]);
 
   const photoUrls = (photosRes.data ?? []).map(
@@ -150,7 +151,14 @@ export default async function PieceDetail({ params }: { params: { id: string } }
             </div>
           )}
 
-          <SaleSection sales={sales} staffOptions={staffOptions} shopOptions={shopOptions} isOwner={isOwner} />
+          <SaleSection
+            sales={sales}
+            staffOptions={staffOptions}
+            shopOptions={shopOptions}
+            paymentMethods={(payRes.data ?? []).map((p) => p.value as string)}
+            isOwner={isOwner}
+            currentUserId={profile.id}
+          />
         </div>
       </section>
     </div>

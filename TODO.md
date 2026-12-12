@@ -34,6 +34,20 @@
 - [ ] /pieces/new — owner/manager create piece
 - [ ] Photo upload to Supabase Storage
 
+### Sale edit window (spec agreed 2026-12-12, "build it" 2026-12-12)
+- [x] Code: POST /api/sales stores `recorded_by`; PATCH /api/sales/[id] = owner always, recorder for 24 h
+      (src/lib/sale-edit.ts); recorder edits seller, discount/price, payment, customer, notes, date; shop stays
+      owner-only; commission recalculated; edit discount > threshold -> discount_requests (edit_sale_id),
+      approve updates the sale; activity_log `sale_edited` with old -> new; owner email `sale_edited` per staff edit.
+      Proof: tsc 0 errors, `npm run build` exit 0; rule tests 8/8 PASS (1 h / 23.9 h allowed, 24 h, other
+      person's and pre-migration sales blocked); live DB returns PGRST204/42703 for the missing columns and
+      the code retries without them, so selling keeps working before the migration.
+- [ ] **Andrew: run `supabase/migrations/20261212120000_sale_edit_window.sql` in the Supabase SQL editor**
+      (project foypszldhyslqknpjilc; no token here reaches it). Until then nobody but the owner can edit
+      (no sale has a recorder), and over-threshold discounts from an edit are refused with a message.
+- [ ] After migration: record one test sale as a staff login, edit seller + discount inside 24 h, confirm
+      activity_log row + owner email; then 11% discount edit -> approval email -> approve -> sale updated.
+
 ### Phase 3 — Sales
 - [ ] /pieces/[id]/sell — sell flow
 - [ ] Customer picker / quick-add
