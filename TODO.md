@@ -42,9 +42,10 @@
       Proof: tsc 0 errors, `npm run build` exit 0; rule tests 8/8 PASS (1 h / 23.9 h allowed, 24 h, other
       person's and pre-migration sales blocked); live DB returns PGRST204/42703 for the missing columns and
       the code retries without them, so selling keeps working before the migration.
-- [ ] **Andrew: run `supabase/migrations/20261212120000_sale_edit_window.sql` in the Supabase SQL editor**
-      (project foypszldhyslqknpjilc; no token here reaches it). Until then nobody but the owner can edit
-      (no sale has a recorder), and over-threshold discounts from an edit are refused with a message.
+- [x] **Migration run by Andrew 2026-12-13.** Verified via PostgREST: `sales.recorded_by` and
+      `discount_requests.requested_by` / `edit_sale_id` now select OK (were 42703 before). The 3 latest sales
+      (12 Dec 15:27-17:25 UTC) have recorded_by NULL - recorded before the deploy (ready 21:59 UTC), so owner-only.
+      RLS policy change not checkable from here (no SQL access); confirm in the staff-login test below.
 - [ ] After migration: record one test sale as a staff login, edit seller + discount inside 24 h, confirm
       activity_log row + owner email; then 11% discount edit -> approval email -> approve -> sale updated.
 
